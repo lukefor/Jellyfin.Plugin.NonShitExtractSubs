@@ -1,0 +1,17 @@
+---
+name: "Non-Shit Extract Subs"
+guid: "afbb3e3b-2310-41ba-896a-69f123c910f1"
+version: "1.0.0.0"
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+overview: "Subtitle extraction that never re-extracts because a file's mtime changed"
+description: >
+  Replacement Extract Subtitles scheduled tasks (full library and recently added) that never re-extract a
+  subtitle because the source file's modification time changed, keeps the subtitle cache when Jellyfin
+  would otherwise prune it, and lists the ffmpeg commands needed to extract subtitles on the server that
+  hosts the files.
+category: "General"
+artifacts:
+  - "Jellyfin.Plugin.NonShitExtractSubs.dll"
+changelog: >
+  Initial release.

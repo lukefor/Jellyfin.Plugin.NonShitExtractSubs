@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Non-Shit Extract Subs</title>
+</head>
+<body>
+    <div id="NonShitExtractSubsConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
+        <div data-role="content">
+            <div class="content-primary">
+                <style>
+                    #NonShitExtractSubsConfigPage .nses-script { width: 100%; min-height: 18em; font-family: monospace; font-size: 0.85em; white-space: pre; overflow: auto; box-sizing: border-box; }
+                    #NonShitExtractSubsConfigPage .nses-section { margin: 1.5em 0; }
+                    #NonShitExtractSubsConfigPage .nses-buttons { display: flex; gap: 0.5em; flex-wrap: wrap; margin: 0.5em 0; }
+                    #NonShitExtractSubsConfigPage code { word-break: break-all; }
+                </style>
+
+                <h2 class="sectionTitle">Non-Shit Extract Subs</h2>
+
+                <form id="NonShitExtractSubsConfigForm">
+                    <h3>Re-extraction rules</h3>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="ReExtractWhenFileSizeChanges" type="checkbox" is="emby-checkbox" />
+                            <span>Re-extract when the file size changes</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Off (default): once a subtitle has been extracted for a path it is never extracted again, whatever happens to the file.
+                            On: re-extract only if the file size differs from when it was extracted. Modification time is never looked at.
+                        </div>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="PreserveSubtitlesOnFileChange" type="checkbox" is="emby-checkbox" />
+                            <span>Keep extracted subtitles when a file's modification time changes</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Jellyfin normally deletes an item's extracted subtitles during a library scan if the file's mtime changed ("File changed, pruning extracted data").
+                        </div>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="PreserveAllExtractedDataOnFileChange" type="checkbox" is="emby-checkbox" />
+                            <span>Keep ALL extracted data when a file's modification time changes</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Also keeps trickplay images, chapter images, keyframes, media segments and attachments instead of regenerating them.
+                            Jellyfin still re-runs ffprobe on the file (that only reads the header).
+                        </div>
+                    </div>
+
+                    <h3>Recently added</h3>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="RecentHours">Hours</label>
+                        <input id="RecentHours" type="number" is="emby-input" min="1" step="1" />
+                        <div class="fieldDescription">How far back the "Extract Subtitles (Recently Added)" task and the command list below look. Default 24.</div>
+                    </div>
+
+                    <h3>Remote extraction</h3>
+                    <div class="inputContainer">
+                        <label class="textareaLabel" for="PathMappings">Path mappings</label>
+                        <textarea id="PathMappings" is="emby-textarea" rows="4" placeholder="/mnt/seedbox/media => /home/me/media"></textarea>
+                        <div class="fieldDescription">
+                            One per line: <code>path as Jellyfin sees it =&gt; same path on the server that hosts the files</code>.
+                            Commands are grouped into one script per mapping, so use one mapping per server.
+                        </div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="RemoteOutputDirectory">Output directory on the remote server</label>
+                        <input id="RemoteOutputDirectory" type="text" is="emby-input" />
+                        <div class="fieldDescription">Subtitles are written here using the same layout as Jellyfin's subtitle cache, so the directory's contents can be copied straight across.</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="FfmpegCommand">ffmpeg command on the remote server</label>
+                        <input id="FfmpegCommand" type="text" is="emby-input" />
+                    </div>
+
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span>Save</span>
+                        </button>
+                    </div>
+                </form>
+
+                <hr style="margin: 2em 0;" />
+
+                <h3>ffmpeg commands for subtitles that still need extracting</h3>
+                <p class="fieldDescription">
+                    Lists only streams that have no cached subtitle yet. Save any setting changes first.
+                    Run each script on its server, copy the output directory's contents into Jellyfin's subtitle cache,
+                    then press <em>Register copied subtitles</em> so that Jellyfin treats them as up to date.
+                </p>
+
+                <div class="checkboxContainer">
+                    <label class="emby-checkbox-label">
+                        <input id="nsesRecentOnly" type="checkbox" is="emby-checkbox" />
+                        <span>Only items added in the last <span id="nsesRecentHoursLabel">24</span> hours</span>
+                    </label>
+                </div>
+
+                <div class="nses-buttons">
+                    <button is="emby-button" type="button" id="nsesGenerate" class="raised emby-button"><span>Generate commands</span></button>
+                    <button is="emby-button" type="button" id="nsesRegister" class="raised emby-button"><span>Register copied subtitles</span></button>
+                </div>
+
+                <div id="nsesStatus" class="fieldDescription"></div>
+                <div id="nsesResults"></div>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            (function () {
+                var pluginId = 'afbb3e3b-2310-41ba-896a-69f123c910f1';
+                var page = document.querySelector('#NonShitExtractSubsConfigPage');
+
+                function $(sel) { return page.querySelector(sel); }
+
+                function authHeaders() {
+                    return { 'Authorization': 'MediaBrowser Token="' + ApiClient.accessToken() + '"' };
+                }
+
+                function setStatus(text) { $('#nsesStatus').textContent = text; }
+
+                page.addEventListener('pageshow', function () {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        $('#ReExtractWhenFileSizeChanges').checked = !!config.ReExtractWhenFileSizeChanges;
+                        $('#PreserveSubtitlesOnFileChange').checked = !!config.PreserveSubtitlesOnFileChange;
+                        $('#PreserveAllExtractedDataOnFileChange').checked = !!config.PreserveAllExtractedDataOnFileChange;
+                        $('#RecentHours').value = config.RecentHours || 24;
+                        $('#PathMappings').value = config.PathMappings || '';
+                        $('#RemoteOutputDirectory').value = config.RemoteOutputDirectory || '';
+                        $('#FfmpegCommand').value = config.FfmpegCommand || '';
+                        $('#nsesRecentHoursLabel').textContent = config.RecentHours || 24;
+                        Dashboard.hideLoadingMsg();
+                    });
+                });
+
+                $('#NonShitExtractSubsConfigForm').addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        config.ReExtractWhenFileSizeChanges = $('#ReExtractWhenFileSizeChanges').checked;
+                        config.PreserveSubtitlesOnFileChange = $('#PreserveSubtitlesOnFileChange').checked;
+                        config.PreserveAllExtractedDataOnFileChange = $('#PreserveAllExtractedDataOnFileChange').checked;
+                        config.RecentHours = parseInt($('#RecentHours').value, 10) || 24;
+                        config.PathMappings = $('#PathMappings').value;
+                        config.RemoteOutputDirectory = $('#RemoteOutputDirectory').value;
+                        config.FfmpegCommand = $('#FfmpegCommand').value;
+                        $('#nsesRecentHoursLabel').textContent = config.RecentHours;
+                        ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
+                            Dashboard.processPluginConfigurationUpdateResult(result);
+                        });
+                    });
+                    return false;
+                });
+
+                function slug(text) {
+                    return (text.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'commands').substring(0, 60);
+                }
+
+                function renderSection(section, index) {
+                    var wrap = document.createElement('div');
+                    wrap.className = 'nses-section';
+
+                    var title = document.createElement('h4');
+                    title.textContent = section.Label + ' — ' + section.FileCount + ' files, ' + section.StreamCount + ' streams';
+                    wrap.appendChild(title);
+
+                    var textarea = document.createElement('textarea');
+                    textarea.className = 'nses-script emby-textarea';
+                    textarea.readOnly = true;
+                    textarea.spellcheck = false;
+                    textarea.value = section.Script;
+                    wrap.appendChild(textarea);
+
+                    var buttons = document.createElement('div');
+                    buttons.className = 'nses-buttons';
+
+                    var copy = document.createElement('button');
+                    copy.type = 'button';
+                    copy.className = 'raised emby-button';
+                    copy.textContent = 'Copy';
+                    copy.addEventListener('click', function () {
+                        textarea.select();
+                        if (navigator.clipboard && window.isSecureContext) {
+                            navigator.clipboard.writeText(textarea.value);
+                        } else {
+                            document.execCommand('copy');
+                        }
+                        copy.textContent = 'Copied';
+                        setTimeout(function () { copy.textContent = 'Copy'; }, 1500);
+                    });
+                    buttons.appendChild(copy);
+
+                    var download = document.createElement('button');
+                    download.type = 'button';
+                    download.className = 'raised emby-button';
+                    download.textContent = 'Download .sh';
+                    download.addEventListener('click', function () {
+                        var blob = new Blob([section.Script], { type: 'text/x-shellscript' });
+                        var a = document.createElement('a');
+                        a.href = URL.createObjectURL(blob);
+                        a.download = 'extract-subs-' + (index + 1) + '-' + slug(section.Label) + '.sh';
+                        document.body.appendChild(a);
+                        a.click();
+                        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+                    });
+                    buttons.appendChild(download);
+
+                    wrap.appendChild(buttons);
+                    return wrap;
+                }
+
+                $('#nsesGenerate').addEventListener('click', function () {
+                    var params = {};
+                    if ($('#nsesRecentOnly').checked) {
+                        params.hours = parseInt($('#RecentHours').value, 10) || 24;
+                    }
+
+                    var results = $('#nsesResults');
+                    results.innerHTML = '';
+                    setStatus('Scanning library… this can take a while on large libraries.');
+                    Dashboard.showLoadingMsg();
+
+                    fetch(ApiClient.getUrl('NonShitExtractSubs/Commands', params), { headers: authHeaders() })
+                        .then(function (r) {
+                            if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                            return r.json();
+                        })
+                        .then(function (listing) {
+                            if (!listing.Sections.length) {
+                                setStatus('Nothing to extract: every subtitle stream is already cached.');
+                                return;
+                            }
+
+                            setStatus(listing.TotalFiles + ' files / ' + listing.TotalStreams + ' subtitle streams need extracting. '
+                                + 'Copy the contents of "' + listing.RemoteOutputDirectory + '/" into ' + listing.SubtitleCacheDirectory + ' on the Jellyfin server.');
+                            listing.Sections.forEach(function (section, i) {
+                                results.appendChild(renderSection(section, i));
+                            });
+                        })
+                        .catch(function (err) {
+                            setStatus('Failed to generate commands: ' + err.message);
+                        })
+                        .finally(function () {
+                            Dashboard.hideLoadingMsg();
+                        });
+                });
+
+                $('#nsesRegister').addEventListener('click', function () {
+                    fetch(ApiClient.getUrl('NonShitExtractSubs/Register'), { method: 'POST', headers: authHeaders() })
+                        .then(function (r) {
+                            if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                            setStatus('Queued the "Register Existing Subtitle Cache" task. Progress is shown under Dashboard → Scheduled Tasks.');
+                        })
+                        .catch(function (err) {
+                            setStatus('Failed to queue task: ' + err.message);
+                        });
+                });
+            })();
+        </script>
+    </div>
+</body>
+</html>

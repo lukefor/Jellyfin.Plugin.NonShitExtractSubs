@@ -1,0 +1,117 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: Jellyfin.Plugin.NonShitExtractSubs/Jellyfin.Plugin.NonShitExtractSubs.csproj
+  ASSEMBLY: Jellyfin.Plugin.NonShitExtractSubs.dll
+  PLUGIN_GUID: afbb3e3b-2310-41ba-896a-69f123c910f1
+  PLUGIN_NAME: Non-Shit Extract Subs
+  PLUGIN_OVERVIEW: Subtitle extraction that never re-extracts because a file's mtime changed
+  PLUGIN_DESCRIPTION: >-
+    Extract Subtitles scheduled tasks (full library and recently added) that never re-extract a subtitle because
+    the source file's modification time changed, keep the subtitle cache when Jellyfin would otherwise prune it,
+    and list the ffmpeg commands needed to extract subtitles on the server that hosts the files.
+  TARGET_ABI: 12.4.0.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      zip: ${{ steps.package.outputs.zip }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF#refs/tags/v}"
+          else
+            v="$(grep -oP '(?<=<AssemblyVersion>)[^<]+' "$PROJECT")"
+          fi
+          IFS=. read -r a b c d <<< "$v"
+          v="${a:-0}.${b:-0}.${c:-0}.${d:-0}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Plugin version: $v"
+
+      - name: Build
+        run: >
+          dotnet build "$PROJECT" -c Release -o out
+          -p:AssemblyVersion=${{ steps.version.outputs.version }}
+          -p:FileVersion=${{ steps.version.outputs.version }}
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir pkg
+          cp "out/$ASSEMBLY" pkg/
+          jq -n \
+            --arg guid "$PLUGIN_GUID" --arg name "$PLUGIN_NAME" --arg version "$VERSION" \
+            --arg abi "$TARGET_ABI" --arg overview "$PLUGIN_OVERVIEW" --arg description "$PLUGIN_DESCRIPTION" \
+            --arg owner "$GITHUB_REPOSITORY_OWNER" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{category: "General", changelog: "", description: $description, guid: $guid, name: $name,
+              overview: $overview, owner: $owner, targetAbi: $abi, timestamp: $timestamp, version: $version,
+              status: "Active", autoUpdate: true, imagePath: "", assemblies: []}' > pkg/meta.json
+          zip="nonshitextractsubs_${VERSION}.zip"
+          (cd pkg && zip -j "../$zip" ./*)
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin
+
+      - name: Generate plugin repository manifest
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          jq -n \
+            --arg guid "$PLUGIN_GUID" --arg name "$PLUGIN_NAME" --arg version "$VERSION" \
+            --arg abi "$TARGET_ABI" --arg overview "$PLUGIN_OVERVIEW" --arg description "$PLUGIN_DESCRIPTION" \
+            --arg owner "$GITHUB_REPOSITORY_OWNER" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg checksum "$(md5sum "$ZIP" | cut -d' ' -f1)" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP" \
+            --arg changelog "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            '[{guid: $guid, name: $name, overview: $overview, description: $description, owner: $owner,
+               category: "General", versions: [{version: $version, changelog: $changelog, targetAbi: $abi,
+               sourceUrl: $url, checksum: $checksum, timestamp: $timestamp}]}]' > manifest.json
+          cat manifest.json
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" "$ZIP" manifest.json
+          --repo "$GITHUB_REPOSITORY"
+          --title "$PLUGIN_NAME $GITHUB_REF_NAME"
+          --generate-notes
