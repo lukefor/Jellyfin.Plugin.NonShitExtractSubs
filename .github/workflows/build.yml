@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Create a release for this version (e.g. 1.0.0). Leave empty to only build.'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
       zip: ${{ steps.package.outputs.zip }}
     steps:
       - uses: actions/checkout@v5
@@ -37,8 +43,12 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            v="${RELEASE_VERSION#v}"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             v="${GITHUB_REF#refs/tags/v}"
           else
             v="$(grep -oP '(?<=<AssemblyVersion>)[^<]+' "$PROJECT")"
@@ -46,6 +56,11 @@ jobs:
           IFS=. read -r a b c d <<< "$v"
           v="${a:-0}.${b:-0}.${c:-0}.${d:-0}"
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            echo "tag=v${RELEASE_VERSION#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
           echo "Plugin version: $v"
 
       - name: Build
@@ -80,7 +95,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,6 +106,7 @@ jobs:
 
       - name: Generate plugin repository manifest
         env:
+          TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
           ZIP: ${{ needs.build.outputs.zip }}
         run: |
@@ -99,8 +115,8 @@ jobs:
             --arg abi "$TARGET_ABI" --arg overview "$PLUGIN_OVERVIEW" --arg description "$PLUGIN_DESCRIPTION" \
             --arg owner "$GITHUB_REPOSITORY_OWNER" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg checksum "$(md5sum "$ZIP" | cut -d' ' -f1)" \
-            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP" \
-            --arg changelog "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP" \
+            --arg changelog "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
             '[{guid: $guid, name: $name, overview: $overview, description: $description, owner: $owner,
                category: "General", versions: [{version: $version, changelog: $changelog, targetAbi: $abi,
                sourceUrl: $url, checksum: $checksum, timestamp: $timestamp}]}]' > manifest.json
@@ -109,9 +125,11 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
           ZIP: ${{ needs.build.outputs.zip }}
         run: >
-          gh release create "$GITHUB_REF_NAME" "$ZIP" manifest.json
+          gh release create "$TAG" "$ZIP" manifest.json
           --repo "$GITHUB_REPOSITORY"
-          --title "$PLUGIN_NAME $GITHUB_REF_NAME"
+          --target "$GITHUB_SHA"
+          --title "$PLUGIN_NAME $TAG"
           --generate-notes

@@ -103,8 +103,9 @@ then install *Non-Shit Extract Subs* from the catalogue and restart Jellyfin.
 
 ## Releasing
 
-GitHub Actions builds every push and pull request (the zip is attached to the run as an artifact). Pushing a tag
-`vX.Y.Z` also creates a GitHub release with the plugin zip and a `manifest.json` for the plugin repository URL above.
+GitHub Actions builds every push and pull request (the zip is attached to the run as an artifact). To release,
+run the **Build** workflow from the Actions tab with a `release_version` (e.g. `1.1.0`), or push a tag
+`vX.Y.Z`. Either creates a GitHub release with the plugin zip and a `manifest.json` for the plugin repository URL above.
 
 ## Building
 
