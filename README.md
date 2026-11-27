@@ -57,7 +57,9 @@ container header).
 ### Remote extraction (plugin settings page)
 
 1. Under **Path mappings**, add one line per file server: `path as Jellyfin sees it => same path on that server`,
-   e.g. `/mnt/seedbox/media => /home/me/media`.
+   e.g. `/mnt/seedbox/media => /home/me/media`. If a media file is a **symlink**, the command uses its final
+   destination (following chains and relative links, even if the destination doesn't exist on the Jellyfin server),
+   and the mapping is matched against that destination rather than the link's own path.
 2. Set the **output directory on the remote server** (default `jellyfin-subtitles`, relative to where you run the
    script) and the **ffmpeg command** there.
 3. Click **Generate commands**. You get one POSIX `sh` script per mapping (copy or download), covering only the

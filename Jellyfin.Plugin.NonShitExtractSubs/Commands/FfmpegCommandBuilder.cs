@@ -128,7 +128,10 @@ public sealed class FfmpegCommandBuilder
             foreach (var group in missing.GroupBy(e => e.IsFromMks ? e.Stream.Path : mediaSource.Path))
             {
                 var inputPath = group.Key ?? string.Empty;
-                var (remoteInput, label) = MapPath(inputPath, mappings);
+
+                // If the file is a symlink, the command (and the path mapping) uses its final destination.
+                var resolvedPath = ResolveSymlink(inputPath);
+                var (remoteInput, label) = MapPath(resolvedPath, mappings);
 
                 var args = new StringBuilder();
                 var streams = 0;
@@ -163,6 +166,11 @@ public sealed class FfmpegCommandBuilder
                 }
 
                 section.Script.Append("# ").Append(DescribeItem(item)).Append('\n');
+                if (!string.Equals(resolvedPath, inputPath, StringComparison.Ordinal))
+                {
+                    section.Script.Append("# symlink: ").Append(OneLine(inputPath)).Append(" -> ").Append(OneLine(resolvedPath)).Append('\n');
+                }
+
                 section.Script
                     .Append("mkdir -p ").Append(ShellQuote(remoteFolder))
                     .Append(" && ").Append(ffmpeg)
@@ -198,12 +206,41 @@ public sealed class FfmpegCommandBuilder
         return (path, UnmappedLabel);
     }
 
+    /// <summary>
+    /// Follows a symlink (including chains and relative targets) to its final destination.
+    /// </summary>
+    /// <remarks>
+    /// The destination does not have to exist on the Jellyfin server: a link pointing at a path that only exists on
+    /// the remote server still resolves to that path. Only the file itself is dereferenced, not symlinked parent
+    /// directories. Returns the original path if it is not a symlink or cannot be resolved (e.g. a link loop).
+    /// </remarks>
+    /// <param name="path">The path.</param>
+    /// <returns>The final symlink destination, or <paramref name="path"/>.</returns>
+    public static string ResolveSymlink(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return path;
+        }
+
+        try
+        {
+            return new FileInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return path;
+        }
+    }
+
+    private static string OneLine(string text) => text.Replace('\n', ' ').Replace('\r', ' ');
+
     private static string DescribeItem(BaseItem item)
     {
         var name = item is MediaBrowser.Controller.Entities.TV.Episode ep && !string.IsNullOrEmpty(ep.SeriesName)
             ? string.Create(CultureInfo.InvariantCulture, $"{ep.SeriesName} S{ep.ParentIndexNumber ?? 0:00}E{ep.IndexNumber ?? 0:00} {ep.Name}")
             : item.Name;
-        return (name ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ');
+        return OneLine(name ?? string.Empty);
     }
 
     private static string BuildHeader(string label, int files, int streams, string outputRoot, string cacheRoot)

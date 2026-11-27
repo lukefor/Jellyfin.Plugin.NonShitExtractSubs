@@ -66,6 +66,7 @@
                         <div class="fieldDescription">
                             One per line: <code>path as Jellyfin sees it =&gt; same path on the server that hosts the files</code>.
                             Commands are grouped into one script per mapping, so use one mapping per server.
+                            If a media file is a symlink, its destination is used instead, and mappings are matched against that destination.
                         </div>
                     </div>
                     <div class="inputContainer">
